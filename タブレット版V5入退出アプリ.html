@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QR入退出管理</title>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+    <style>
+        body { font-family: sans-serif; text-align: center; margin: 0; background: #f4f7f6; }
+        #clock { font-size: 1.5rem; font-weight: bold; padding: 10px; background: #333; color: white; }
+        #container { position: relative; width: 100%; max-width: 400px; margin: 10px auto; border: 4px solid #ccc; border-radius: 10px; overflow: hidden; }
+        video { width: 100%; display: block; }
+        .controls { display: flex; justify-content: center; gap: 10px; margin: 15px; }
+        button { padding: 15px 25px; font-size: 1.1rem; cursor: pointer; border: none; border-radius: 8px; font-weight: bold; transition: 0.2s; }
+        #btn-in { background: #28a745; color: white; }
+        #btn-out { background: #dc3545; color: white; }
+        .active { outline: 4px solid #ffeb3b; box-shadow: 0 0 15px rgba(0,0,0,0.3); transform: scale(1.05); }
+        #comment-area { margin: 15px; }
+        input[type="text"] { width: 80%; padding: 10px; border-radius: 5px; border: 1px solid #ccc; font-size: 1rem; }
+        #status { font-size: 1.2rem; color: #333; font-weight: bold; margin-top: 10px; height: 1.5em; }
+        .reg-link { margin-top: 20px; display: block; color: #007bff; text-decoration: none; }
+    </style>
+</head>
+<body>
+
+    <div id="clock">0000/00/00 00:00:00</div>
+
+    <div class="controls">
+        <button id="btn-in" class="active" onclick="setType('入室')">入室</button>
+        <button id="btn-out" onclick="setType('退出')">退出</button>
+    </div>
+
+    <div id="container">
+        <video id="video" autoplay playsinline></video>
+        <canvas id="canvas" hidden></canvas>
+    </div>
+
+    <div id="comment-area">
+        <input type="text" id="comment" placeholder="連絡事項があれば入力（例：体調不良）">
+    </div>
+
+    <p id="status">QRをかざしてください</p>
+
+    <a href="【ここにGoogleフォームのURL】" target="_blank" class="reg-link">新規生徒登録はこちら</a>
+
+    <audio id="beep" src="https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3"></audio>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const beep = document.getElementById('beep');
+        const GAS_URL = "https://script.google.com/macros/s/AKfycbwyuXd2PIaoPmwmT56UK7uNoVAVdQ7eQfM77Pr57kYzFphRikAaXfwwdLr3ghtbgvO13Q/exec";
+        
+        let currentType = "入室";
+        let isProcessing = false;
+
+        // 時計の更新
+        setInterval(() => {
+            const now = new Date();
+            document.getElementById('clock').innerText = now.toLocaleString();
+        }, 1000);
+
+        function setType(type) {
+            currentType = type;
+            document.getElementById('btn-in').classList.toggle('active', type === '入室');
+            document.getElementById('btn-out').classList.toggle('active', type === '退出');
+        }
+
+        // カメラ許可と起動
+        navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+            .then(stream => {
+                video.srcObject = stream;
+                requestAnimationFrame(tick);
+            })
+            .catch(err => alert("カメラの起動に失敗しました。許可設定を確認してください。"));
+
+        function tick() {
+            if (video.readyState === video.HAVE_ENOUGH_DATA && !isProcessing) {
+                canvas.height = video.videoHeight;
+                canvas.width = video.videoWidth;
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const code = jsQR(imageData.data, imageData.width, imageData.height);
+
+                if (code) {
+                    processQR(code.data);
+                }
+            }
+            requestAnimationFrame(tick);
+        }
+
+        async function processQR(id) {
+    isProcessing = true;
+    const comment = document.getElementById('comment').value;
+    const statusElem = document.getElementById('status');
+    statusElem.innerText = "照合中...";
+
+    try {
+        const response = await fetch(GAS_URL, {
+            method: "POST",
+            body: JSON.stringify({ id: id, type: currentType, comment: comment })
+        });
+        const result = await response.json();
+
+        if (result.status === "success") {
+            beep.play(); // 成功時のみ音を鳴らす（またはエラー音を分ける）
+            statusElem.style.color = "blue";
+            statusElem.innerText = "✅ " + result.message;
+            document.getElementById('comment').value = ""; 
+        } else {
+            // エラー時の処理
+            statusElem.style.color = "red";
+            statusElem.innerText = "⚠️ " + result.message;
+            // 失敗時は別の音（ブザー音など）を鳴らす設定も可能です
+        }
+    } catch (e) {
+        statusElem.innerText = "❌ 通信エラーが発生しました";
+    }
+
+    // 4秒後にスキャン再開（エラーを確認する時間を少し長めに設定）
+    setTimeout(() => {
+        isProcessing = false;
+        statusElem.style.color = "#333";
+        statusElem.innerText = "QRをかざしてください";
+    }, 4000);
+}
+    </script>
+</body>
+</html>
